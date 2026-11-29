@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace GameInstaller.WinForms;
 
 public sealed partial class InstallerForm
@@ -20,6 +18,9 @@ public sealed partial class InstallerForm
 
     private void ShowLocation()
     {
+        InstallerVersionRelation relation = status?.VersionRelation ?? InstallerVersionRelation.NoInstallation;
+        bool upgrade = relation == InstallerVersionRelation.UpgradeAvailable;
+        bool older = relation == InstallerVersionRelation.InstallerOlder;
         Page(Stage.Location, definition.Name, definition.Managed?.Subtitle ?? options.Description);
         if (definition.Source is { } original)
         {
@@ -28,7 +29,9 @@ public sealed partial class InstallerForm
             Add(content, Label(original.CompatibilityNotice));
         }
         if (status?.InstalledVersion is { } version)
-            Add(content, Label($"Version {version} is installed. Reinstall keeps your selected content and settings."));
+            Add(content, Label(upgrade ? $"Upgrade from {version} to {definition.Version} and keep your current setup." : older ?
+                $"Version {version} is newer than this installer. Use that version or a newer installer to make changes." :
+                $"Version {version} is installed. Reinstall keeps your selected content and settings."));
         if (locationExpanded)
         {
             var destination = new TextBox { Text = location, ReadOnly = true, Dock = DockStyle.Top, AccessibleName = "Install location" };
@@ -39,11 +42,10 @@ public sealed partial class InstallerForm
                 Link("Use Program Files", () => ChangeLocation(InstallerService.GetManagedProductDirectory(definition, true), false, ShowLocation));
             if (definition.Managed is not null && status?.InstalledVersion is null)
                 Link("Choose a drive for the private copy and downloads…", () => ShowLocationPicker(runtime: true, ShowLocation));
-            if (runtimeParent is not null)
-                Add(content, Label("Runtime and downloads: " + service.RuntimeDirectory));
+            Add(content, Label("Runtime and downloads: " + service.RuntimeDirectory));
         }
         Link(locationExpanded ? "Hide location options" : "Change install location", () => { locationExpanded = !locationExpanded; ShowLocation(); });
-        if (definition.Managed is not null)
+        if (definition.Managed is not null && !upgrade && !older)
         {
             Add(content, Check("Create a desktop shortcut", shortcuts.Desktop, value => shortcuts = shortcuts with { Desktop = value }));
             Add(content, Check("Add a Start menu shortcut", shortcuts.StartMenu, value => shortcuts = shortcuts with { StartMenu = value }));
@@ -52,13 +54,20 @@ public sealed partial class InstallerForm
             Link("Uninstall", async () => await BeginRemoveAsync(ShowLocation));
         if (status?.CanLaunch == true)
             Link("Open installed product", ShowPlay);
-        if (status?.PendingRequest is { } pending)
-            Link("Resume setup", async () => { RestoreRequest(pending); await DiscoverAsync(); });
-        Primary(status?.InstalledVersion is null ? "Continue" : "Reinstall", async () =>
+        if (!upgrade && !older && status?.PendingRequest is not null)
+            Link("Resume unfinished setup", async () => await BeginResumeAsync());
+        if (upgrade)
         {
-            intent = status?.InstalledVersion is null ? InstallIntent.Install : InstallIntent.Reinstall;
-            await DiscoverAsync();
-        });
+            Primary("Upgrade in place", async () => await BeginUpgradeAsync(false));
+            Link("Customize upgrade", async () => await BeginUpgradeAsync(true));
+        }
+        else if (!older)
+            Primary(status?.InstalledVersion is null ? "Continue" : "Reinstall", async () =>
+            {
+                resuming = false;
+                intent = status?.InstalledVersion is null ? InstallIntent.Install : InstallIntent.Reinstall;
+                await DiscoverAsync();
+            });
         Button("Close", Close, cancel: true);
     }
 
@@ -81,9 +90,31 @@ public sealed partial class InstallerForm
                 ShowPlay();
             else if (definition.Source is not null && found.SourceGame is null)
                 ShowSourceMissing(found.SourceProblem);
+            else if (resuming || intent == InstallIntent.Upgrade && !custom)
+                _ = PreviewAsync();
             else
                 ShowSelection();
         }, ShowLocationError);
+    }
+
+    private async Task BeginUpgradeAsync(bool customize)
+    {
+        intent = InstallIntent.Upgrade;
+        resuming = false;
+        custom = customize;
+        allowHardware = false;
+        localOnly = service.UsesOfflinePackage;
+        SetSelection(status?.InstalledComponents ?? []);
+        await DiscoverAsync();
+    }
+
+    private async Task BeginResumeAsync()
+    {
+        if (status?.PendingRequest is not { } pending)
+            return;
+        RestoreRequest(pending);
+        resuming = true;
+        await DiscoverAsync();
     }
 
     private void LoadStatus(InstallerStatus found)
@@ -159,18 +190,20 @@ public sealed partial class InstallerForm
     private void ShowSelection()
     {
         agreed = false;
-        string heading = intent == InstallIntent.AddComponents ? "Add optional content" : custom ? "Customize installation" : "Easy Install";
-        Page(Stage.Review, heading, definition.Source is null ? "Choose what to install." : "Your original game is ready. Choose what to install.");
-        if (package?.Offline == true)
+        string heading = intent == InstallIntent.Upgrade ? "Customize upgrade" : intent == InstallIntent.AddComponents ? "Add optional content" :
+            custom ? "Customize installation" : "Easy Install";
+        Page(Stage.Options, heading, definition.Source is null ? "Choose what to install." : "Your original game is ready. Choose what to install.");
+        if (service.UsesOfflinePackage)
             Add(content, Label("Offline setup uses bundled and local files."));
         if (definition.Components.Count > 0)
             ShowComponents();
-        if (definition.Components.SelectMany(item => item.Content.Steps).Concat(definition.Required.Steps)
-            .Any(step => step.Preferred is { } route && (package?.Offline != true || route.WorksOffline)))
-            Add(content, Check("Check for faster preparation on this PC", allowHardware, value => allowHardware = value));
+        if (PreferredRoutes().Any(route => !service.UsesOfflinePackage || route.WorksOffline || route.AllowsOfflineDownloads))
+            Add(content, Check("Check for faster preparation on this PC", allowHardware, value => allowHardware = value,
+                service.UsesOfflinePackage && PreferredRoutes().Any(route => route.AllowsOfflineDownloads) ?
+                    "Optional accelerator files can be downloaded only if you approve them separately." : null));
         if (custom)
         {
-            if (package?.Offline != true)
+            if (!service.UsesOfflinePackage)
                 Add(content, Check("Use downloads I already have", localOnly, value => localOnly = value));
             if (definition.Managed?.PrivateNetworkPrograms.Count > 0)
                 Link("Game network privacy", () => ShowPrivacy(applyNow: false));
@@ -180,7 +213,9 @@ public sealed partial class InstallerForm
                 Link("Choose another drive for the private copy and downloads…", () => ShowLocationPicker(true, ShowSelection));
             Link("Open an offline setup file…", () => ChooseOffline(ShowSelection));
         }
-        if (intent != InstallIntent.AddComponents)
+        if (intent == InstallIntent.Upgrade)
+            Link("Keep my current setup", async () => await BeginUpgradeAsync(false));
+        else if (intent != InstallIntent.AddComponents)
             Link(custom ? "Use recommended settings" : "Customize installation", () =>
             {
                 custom = !custom;
@@ -188,7 +223,7 @@ public sealed partial class InstallerForm
                 {
                     ResetSelection();
                     allowHardware = false;
-                    localOnly = package?.Offline == true;
+                    localOnly = service.UsesOfflinePackage;
                 }
                 ShowSelection();
             });
@@ -197,6 +232,9 @@ public sealed partial class InstallerForm
         Primary("Continue", async () => await PreviewAsync());
         Button("Back", intent == InstallIntent.AddComponents ? ShowPlay : ShowLocation, cancel: true);
     }
+
+    private IEnumerable<InstallerPreferredStep> PreferredRoutes() => definition.Components.SelectMany(item => item.Content.Steps)
+        .Concat(definition.Required.Steps).Select(step => step.Preferred).OfType<InstallerPreferredStep>();
 
     private void ShowComponents()
     {
@@ -258,28 +296,59 @@ public sealed partial class InstallerForm
 
     private async Task PreviewAsync()
     {
+        if (pendingImportFile is { } file)
+        {
+            await PreviewLocalContentAsync(file);
+            return;
+        }
+        agreed = false;
         var request = new InstallRequest(sourceFolder, definition.Components.Where(item => selection.Contains(item.Id)).Select(item => item.Id).ToArray())
         {
             Mode = custom ? SetupMode.Custom : SetupMode.Easy, Intent = intent, Shortcuts = shortcuts,
             Network = custom ? network : InstallerNetworkChoice.Unchanged,
-            DownloadPolicy = localOnly ? InstallDownloadPolicy.LocalOnly : custom ? InstallDownloadPolicy.AskEachTime : InstallDownloadPolicy.ApproveReviewed,
+            DownloadPolicy = CurrentDownloadPolicy(),
             AllowCapabilityChecks = allowHardware
         };
         Page(Stage.Review, "Preparing your review", "Checking the source, destination, and selected files…");
         Button("Stop setup", CancelOperation, cancel: true);
-        await RunAsync(() => service.PreviewAsync(request, operation!.Token), ShowReview, error =>
+        await RunAsync(() => resuming ? service.PreviewResumeAsync(sourceFolder, operation!.Token) : service.PreviewAsync(request, operation!.Token), ShowReview, error =>
         {
-            ShowSelection();
+            ReturnFromReview();
             Add(content, Label(error));
         });
+    }
+
+    private InstallDownloadPolicy CurrentDownloadPolicy()
+    {
+        if (service.UsesOfflinePackage)
+            return allowHardware && PreferredRoutes().Any(route => route.AllowsOfflineDownloads) ?
+                InstallDownloadPolicy.OfflineUntilApprovedRoute : InstallDownloadPolicy.LocalOnly;
+        return localOnly ? InstallDownloadPolicy.LocalOnly : custom ? InstallDownloadPolicy.AskEachTime : InstallDownloadPolicy.ApproveReviewed;
+    }
+
+    private void ReturnFromReview()
+    {
+        if (pendingImportFile is not null)
+            ShowAvailableContent();
+        else if (resuming || intent == InstallIntent.Upgrade && !custom)
+            ShowLocation();
+        else
+            ShowSelection();
     }
 
     private void ShowReview(InstallReview review)
     {
         string[] selected = definition.Components.Where(item => review.Components.Contains(item.Id)).Select(item => item.Name).ToArray();
-        Page(Stage.Review, "Ready to install", selected.Length == 0 ? "Base installation only." : "Includes " + string.Join(", ", selected) + ".");
+        string title = review.IsResume ? "Ready to resume" : review.Intent == InstallIntent.Upgrade ? "Ready to upgrade" : "Ready to install";
+        Page(Stage.Review, title, selected.Length == 0 ? "Base installation only." : "Includes " + string.Join(", ", selected) + ".");
+        if (review.Intent == InstallIntent.Upgrade)
+            Add(content, Label($"Version {review.InstalledVersion} → {review.PackageVersion}. Your saves and settings stay in place."));
+        if (review.LocalAsset is { } imported)
+            Add(content, Label($"Verified local pack · {Path.GetFileName(imported.File)}"));
         if (review.DownloadPolicy == InstallDownloadPolicy.LocalOnly)
             Add(content, Label("Setup will use bundled and local files."));
+        else if (review.DownloadPolicy == InstallDownloadPolicy.OfflineUntilApprovedRoute)
+            Add(content, Label("Setup stays offline unless you approve downloads for the optional accelerated route."));
         else if (review.Assets.Any(NeedsDownload))
         {
             long bytes = review.Assets.Where(NeedsDownload).Sum(file => file.Bytes);
@@ -287,16 +356,26 @@ public sealed partial class InstallerForm
                 ? $"Install approves up to {SizeText(bytes)} in downloads for the selected features."
                 : $"Setup will ask before downloading files. The selected files total up to {SizeText(bytes)}."));
         }
-        if (!custom && definition.Managed?.PrivateNetworkPrograms.Count > 0)
+        if (review.PreservesOutboundBlocks)
+            Add(content, Label("Setup keeps your outbound blocks and asks before applying them to a new private game copy."));
+        else if (!custom && review.Intent != InstallIntent.Upgrade && definition.Managed?.PrivateNetworkPrograms.Count > 0)
             Add(content, Label("Easy Install skips Windows Firewall."));
         if (custom && network == InstallerNetworkChoice.BlockOutbound && definition.Managed is { } managed)
             Add(content, Label($"Custom will review outbound block rules for {string.Join(" and ", managed.PrivateNetworkPrograms)} before asking for Windows permission."));
         if (review.NetworkDisclosure is { Length: > 0 } disclosure)
             Add(content, Label(disclosure));
-        DetailLink("Show installation details", ReviewText(review), () => ShowReview(review));
-        Button install = Button(intent == InstallIntent.Reinstall ? "Reinstall" : "Install", async () => await InstallAsync(review), primary: true);
-        Button("Back", ShowSelection, cancel: true);
-        if (review.Notice is { } notice)
+        Link("Show installation details", () => ShowReviewDetails(review));
+        if (review.Assets.Count > 0)
+            Link("Review setup files", () => ShowReviewFiles(review, () => ShowReview(review)));
+        string action = review.IsResume ? "Resume setup" : review.Intent switch
+        {
+            InstallIntent.Upgrade => "Upgrade",
+            InstallIntent.Reinstall => "Reinstall",
+            _ => "Install"
+        };
+        Button install = Button(action, async () => await InstallAsync(review), primary: true);
+        Button("Back", ReturnFromReview, cancel: true);
+        if (review.Notice is { } notice && !review.NoticePreviouslyAccepted)
         {
             consent.Visible = true;
             var terms = MakeLink("Read the Hobby Release Terms");
@@ -306,31 +385,88 @@ public sealed partial class InstallerForm
             consent.Controls.Add(Check("I agree to the terms", agreed, value => { agreed = value; install.Enabled = value; }));
             install.Enabled = agreed;
         }
+        else if (review.Notice is { } acceptedNotice)
+            Link("Read the " + acceptedNotice.Title, () => ShowText(Stage.Review, acceptedNotice.Title, acceptedNotice.Text, () => ShowReview(review)));
     }
 
     private static bool NeedsDownload(InstallReviewAsset file) => file.Url is not null && !file.IsEmbedded && !file.HasCachedCandidate &&
         !file.RequiresSeparateApproval;
 
-    private static string ReviewText(InstallReview review)
+    private void ShowReviewDetails(InstallReview review)
     {
-        var text = new StringBuilder();
-        text.AppendLine($"Install location: {review.ProductDirectory}");
+        Page(Stage.Review, "Installation details");
+        var location = InstallerText.Group("Locations");
+        InstallerText.Row(location, "Install folder", review.ProductDirectory);
+        InstallerText.Row(location, "Private runtime", review.Storage.RuntimeDirectory);
+        InstallerText.Row(location, "Setup cache", review.Storage.CacheDirectory);
         if (review.Source is { } source)
-            text.AppendLine($"Source: {source.Directory} (build {source.BuildId ?? "manual"})");
-        if (review.FreeBytes is long free)
-            text.AppendLine($"Runtime drive available: {SizeText(free)}");
-        foreach (InstallReviewAction action in review.Actions)
-            text.AppendLine($"{action.Name}: {action.Description}");
-        foreach (InstallReviewAsset file in review.Assets)
         {
-            text.AppendLine($"\n{file.FileName} · {SizeText(file.Bytes)} · SHA-256 {file.Sha256}");
-            text.AppendLine(file.IsEmbedded ? "Verified in the offline package." : file.Url?.AbsoluteUri ?? "Provide a local copy if needed.");
-            if (file.Hosts.Count > 0)
-                text.AppendLine($"Approved hosts: {string.Join(", ", file.Hosts)}");
-            if (file.RequiresSeparateApproval)
-                text.AppendLine("Setup will ask for separate approval if this route is selected.");
+            InstallerText.Row(location, "Original game", source.Directory);
+            InstallerText.Row(location, "Steam build", source.BuildId ?? "Manual selection");
+            if (review.Storage.SourceCopyBytes > 0)
+                InstallerText.Row(location, "Private game copy", SizeText(review.Storage.SourceCopyBytes));
         }
-        return text.ToString();
+        if (review.FreeBytes is long free)
+            InstallerText.Row(location, "Space available", SizeText(free));
+        Add(content, location);
+        if (review.Actions.Count > 0)
+        {
+            var actions = InstallerText.Group("Planned changes");
+            foreach (InstallReviewAction action in review.Actions)
+                InstallerText.Row(actions, action.Name, action.Description);
+            Add(content, actions);
+        }
+        if (review.Assets.Count > 0)
+            Link("Review setup files", () => ShowReviewFiles(review, () => ShowReviewDetails(review)));
+        Primary("Back", () => ShowReview(review));
+    }
+
+    private void ShowReviewFiles(InstallReview review, Action back)
+    {
+        Page(Stage.Review, "Setup files", "Choose a file to see its source and checksum.");
+        foreach (InstallReviewAsset file in review.Assets)
+            Link($"{file.FileName} · {SizeText(file.Bytes)} · {ReviewFileStatus(review, file)}", () => ShowReviewFile(review, file, back));
+        Button("Back", back, primary: true, cancel: true);
+    }
+
+    private void ShowReviewFile(InstallReview review, InstallReviewAsset file, Action back)
+    {
+        Page(Stage.Review, "File details");
+        string available = ReviewFileStatus(review, file);
+        var details = AssetDetails(file.FileName, file.Bytes, file.Sha256, available, file.Purpose);
+        if (file.Url is { } url)
+            InstallerText.Row(details, "Package URL", url.AbsoluteUri);
+        if (file.Hosts.Count > 0)
+            InstallerText.Row(details, "Approved hosts", string.Join(", ", file.Hosts));
+        if (file.RequiresSeparateApproval)
+            InstallerText.Row(details, "Approval", "Setup will ask for permission if this route is selected.");
+        Add(content, details);
+        Button("Back", () => ShowReviewFiles(review, back), primary: true, cancel: true);
+    }
+
+    private static string ReviewFileStatus(InstallReview review, InstallReviewAsset file)
+    {
+        if (file.IsEmbedded)
+            return "Bundled";
+        if (review.LocalAsset?.AssetId.Equals(file.Id, StringComparison.OrdinalIgnoreCase) == true)
+            return "Selected local file";
+        if (file.HasCachedCandidate)
+            return "Verified copy available";
+        if (file.Url is null || review.DownloadPolicy == InstallDownloadPolicy.LocalOnly ||
+            review.DownloadPolicy == InstallDownloadPolicy.OfflineUntilApprovedRoute && !file.AllowsOfflineDownload)
+            return "Local copy needed";
+        return file.RequiresSeparateApproval ? "Separate approval" : "Download available";
+    }
+
+    private static TableLayoutPanel AssetDetails(string filename, long bytes, string sha256, string source, string? purpose = null)
+    {
+        var details = InstallerText.Group(filename);
+        if (!string.IsNullOrWhiteSpace(purpose))
+            InstallerText.Row(details, "Purpose", purpose);
+        InstallerText.Row(details, "Size", SizeText(bytes));
+        InstallerText.Row(details, "Source", source);
+        InstallerText.Row(details, "SHA-256", sha256);
+        return details;
     }
 
     private void DetailLink(string label, string text, Action back) => Link(label, () => ShowText(currentStage, label, text, back));
@@ -338,14 +474,16 @@ public sealed partial class InstallerForm
     private void ShowText(Stage stage, string heading, string text, Action back)
     {
         Page(stage, heading);
-        Add(content, ReadOnlyText(text));
+        longTextPanel = ReadOnlyText(text);
+        Add(content, longTextPanel);
+        FitLongText();
         Primary("Back", back);
     }
 
     private TextBox ReadOnlyText(string text)
     {
         var panel = new TextBox { Text = text.ReplaceLineEndings(Environment.NewLine), ReadOnly = true, Multiline = true,
-            ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Top, Height = Math.Clamp((int)(ClientSize.Height * .45f), 140, Px(410)) };
+            ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Top, Height = Px(120) };
         InstallerTheme.Apply(panel);
         return panel;
     }
@@ -383,10 +521,17 @@ public sealed partial class InstallerForm
         }
         if (status?.CanLaunch == true)
             Primary("Play Now", async () => await PlayAsync());
-        if (status?.PendingRequest is { } pending)
-            Link("Resume setup", () => { RestoreRequest(pending); ShowSelection(); });
-        if (definition.Components.Count > 0)
-            Link("Get optional content", () => { intent = InstallIntent.AddComponents; custom = true; SetSelection(status?.InstalledComponents ?? []); ShowSelection(); });
+        if (status?.InstalledComponents.Count > 0)
+            Link("Show installed content", ShowInstalledContent);
+        if (status?.VersionRelation == InstallerVersionRelation.UpgradeAvailable)
+            Link("Upgrade in place", async () => await BeginUpgradeAsync(false));
+        if (status?.VersionRelation is not (InstallerVersionRelation.UpgradeAvailable or InstallerVersionRelation.InstallerOlder))
+        {
+            if (status?.PendingRequest is not null)
+                Link("Resume unfinished setup", async () => await BeginResumeAsync());
+            if (definition.Components.Count > 0)
+                Link("Get optional content", ShowAvailableContent);
+        }
         Link("Setup options", ShowInstalledOptions);
         Button("Close", Close, cancel: true);
     }
@@ -398,9 +543,16 @@ public sealed partial class InstallerForm
         Link("Open install location", () => OpenPath(location));
         if (definition.Settings.Count > 0)
             Link("Product settings", () => ShowSettings(false));
+        if (definition.Managed is not null)
+            Link("Manage downloads and tools", async () => await ShowCleanupAsync(firstVisit: false));
+        if (status?.CanMigrateStorage == true)
+            Link("Move setup storage into this folder", async () => await ShowStorageMigrationAsync());
         if (definition.Managed?.PrivateNetworkPrograms.Count > 0)
             Link("Game network privacy", () => ShowPrivacy(true));
-        Link("Reinstall with Custom options", () => { intent = InstallIntent.Reinstall; custom = true; ShowSelection(); });
+        if (status?.VersionRelation == InstallerVersionRelation.UpgradeAvailable)
+            Link("Customize upgrade", async () => await BeginUpgradeAsync(true));
+        else if (status?.VersionRelation != InstallerVersionRelation.InstallerOlder)
+            Link("Reinstall with Custom options", () => { resuming = false; intent = InstallIntent.Reinstall; custom = true; ShowSelection(); });
         Link("Uninstall", async () => await BeginRemoveAsync(ShowInstalledOptions));
         Button("Back", ShowPlay, cancel: true);
     }
@@ -408,7 +560,7 @@ public sealed partial class InstallerForm
     private void ShowSettings(bool firstLaunch)
     {
         Page(Stage.Play, "Product settings", firstLaunch ? "Choose your starting settings. You can change them later." : null);
-        var settings = new Dictionary<string, bool>(service.ReadSettings());
+        var settings = firstLaunch && backgroundSettingsDraft is { } draft ? draft : new Dictionary<string, bool>(service.ReadSettings());
         foreach (var group in definition.Settings.GroupBy(setting => setting.Group))
         {
             Add(content, Label(group.Key));
@@ -420,6 +572,7 @@ public sealed partial class InstallerForm
             try
             {
                 service.SaveSettings(settings);
+                backgroundSettingsDraft = null;
                 status = status! with { SettingsPending = false };
                 ShowPlay();
             }
@@ -447,7 +600,7 @@ public sealed partial class InstallerForm
         SetSelection(request.Components ?? []);
         sourceFolder = request.SourceGameDirectory ?? sourceFolder;
         custom = request.Mode == SetupMode.Custom;
-        localOnly = request.DownloadPolicy == InstallDownloadPolicy.LocalOnly;
+        localOnly = request.DownloadPolicy is InstallDownloadPolicy.LocalOnly or InstallDownloadPolicy.OfflineUntilApprovedRoute;
         allowHardware = request.AllowCapabilityChecks;
         network = request.Network;
         intent = request.Intent;
@@ -467,5 +620,10 @@ public sealed partial class InstallerForm
         return radio;
     }
 
-    private static string SizeText(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576d:0.##} MiB" : $"{bytes:N0} bytes";
+    private static string SizeText(long bytes) => bytes switch
+    {
+        >= 1073741824 => $"{bytes / 1073741824d:0.##} GiB",
+        >= 1048576 => $"{bytes / 1048576d:0.##} MiB",
+        _ => $"{bytes:N0} bytes"
+    };
 }

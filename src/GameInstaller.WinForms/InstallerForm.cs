@@ -2,9 +2,9 @@ using System.Diagnostics;
 
 namespace GameInstaller.WinForms;
 
-public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
+public sealed partial class InstallerForm : Form, IInstallerSetupInteraction, IInstallerRouteInteraction, IInstallerBackgroundInteraction
 {
-    private enum Stage { Location, Review, Install, Play }
+    private enum Stage { Location, Options, Review, Install, Play }
 
     private readonly InstallerDefinition definition;
     private readonly string packageDirectory;
@@ -28,6 +28,7 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
     private string? runtimeParent;
     private string? sourceFolder;
     private bool custom;
+    private bool resuming;
     private bool localOnly;
     private bool allowHardware;
     private bool locationExpanded;
@@ -35,6 +36,8 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
     private bool closeAfterStop;
     private bool firstRun = true;
     private bool fitQueued;
+    private bool resizingWindow;
+    private TextBox? longTextPanel;
     private float scale = 1;
     private InstallerNetworkChoice network;
     private InstallerShortcuts shortcuts;
@@ -55,9 +58,9 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
                 ? InstallerService.GetManagedProductDirectory(definition) : InstallerService.GetProductDirectory(definition.Id)));
         sourceFolder = this.options.DefaultSourceGameDirectory;
         shortcuts = definition.Managed?.DefaultShortcuts ?? new InstallerShortcuts(false, false);
-        localOnly = package?.Offline == true;
         ResetSelection();
         service = CreateService();
+        localOnly = service.UsesOfflinePackage;
 
         Application.SetColorMode(SystemColorMode.Dark);
         Text = this.options.Title ?? $"{definition.Name} Setup · {definition.Version}";
@@ -74,17 +77,19 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
         title.ForeColor = InstallerTheme.Heading(this.options.AccentColor);
         BuildFrame();
         InstallerWindow.FitWorkArea(this, .54, .55);
-        InstallerWindow.ScaleText(this, new Size(1000, 540), title, console, value =>
+        InstallerWindow.ScaleText(this, new Size(1000, 770), title, console, value =>
         {
             scale = value;
             page.Padding = new Padding(Px(42), Px(32), Px(42), 0);
-            actions.Padding = new Padding(Px(42), 0, Px(42), Px(20));
-            diagnostics.Padding = new Padding(Px(42), Px(6), Px(42), Px(7));
-            foreach (Button tab in tabs)
+            actions.Padding = new Padding(Px(42), Px(8), Px(42), Px(20));
+            diagnostics.Padding = new Padding(Px(42), 0, Px(42), 0);
+            foreach (Button tab in tabs.Concat(phaseTabs.Values))
                 tab.MinimumSize = new Size(0, Px(50));
             FitPage();
         });
         Resize += (_, _) => FitPage();
+        ResizeBegin += (_, _) => resizingWindow = true;
+        ResizeEnd += (_, _) => { resizingWindow = false; QueueFit(); };
         DpiChanged += (_, _) => QueueFit();
         FormClosing += (_, args) =>
         {
@@ -130,18 +135,23 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
 
     private void BuildFrame()
     {
-        stages.ColumnCount = 4;
+        stages.ColumnCount = Enum.GetValues<Stage>().Length + options.PreparationStageTabs.Count;
         stages.RowCount = 1;
+        stages.AccessibleRole = AccessibleRole.PageTabList;
         stages.BackColor = InstallerTheme.StageBar;
+        for (int column = 0; column < stages.ColumnCount; column++)
+            stages.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / stages.ColumnCount));
         foreach (Stage stage in Enum.GetValues<Stage>())
         {
-            stages.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            if (stage == Stage.Play)
+                BuildPreparationTabs((int)stage);
             var tab = new Button { Text = stage.ToString(), Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty,
                 AccessibleRole = AccessibleRole.PageTab };
             InstallerTheme.Secondary(tab);
+            tab.FlatAppearance.BorderSize = 0;
             tab.Click += (_, _) => Navigate(stage);
             tabs.Add(tab);
-            stages.Controls.Add(tab, (int)stage, 0);
+            stages.Controls.Add(tab, (int)stage + (stage == Stage.Play ? phaseTabs.Count : 0), 0);
         }
         Add(page, title);
         Add(page, summary);
@@ -151,10 +161,15 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
         BuildDiagnostics();
         buttons.FlowDirection = FlowDirection.RightToLeft;
         Add(actions, consent);
+        Add(actions, backgroundSettings);
+        Add(actions, backgroundActions);
         Add(actions, buttons);
         frame.Dock = DockStyle.Fill;
         frame.AutoSize = false;
+        frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Add(frame, stages);
+        BuildPhaseStrip();
+        Add(frame, phaseStrip);
         Add(frame, body, SizeType.Percent, 100);
         Add(frame, diagnostics);
         Add(frame, actions);
@@ -167,8 +182,10 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
             return;
         if (stage == Stage.Location)
             ShowLocation();
-        else if (stage == Stage.Review && (definition.Source is null || status?.SourceGame is not null))
+        else if (stage == Stage.Options && CanOpenOptions())
             ShowSelection();
+        else if (stage == Stage.Review && currentStage == Stage.Options)
+            _ = PreviewAsync();
         else if (stage == Stage.Play && status?.CanLaunch == true)
             ShowPlay();
     }
@@ -179,12 +196,15 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
         title.Text = heading;
         summary.Text = description ?? "";
         summary.Visible = !string.IsNullOrEmpty(description);
+        longTextPanel = null;
         Clear(content);
         Clear(buttons);
         Clear(consent);
         consent.Visible = false;
         AcceptButton = CancelButton = null;
         body.AutoScrollPosition = Point.Empty;
+        UpdatePhaseStrip(stage == Stage.Install ? lastProgress?.PhaseProgress : null);
+        ShowBackgroundControls();
         SetTabs();
         QueueFit();
     }
@@ -195,14 +215,19 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
         {
             Stage stage = (Stage)index;
             Button tab = tabs[index];
-            bool selected = currentStage == stage;
+            bool selected = currentStage == stage && (stage != Stage.Install || activePhaseTab is null);
             tab.BackColor = selected ? InstallerTheme.Divider : InstallerTheme.StageBar;
             tab.ForeColor = selected ? ForeColor : InstallerTheme.MutedText;
             tab.AccessibleDescription = selected ? "Current setup stage" : "Setup stage";
-            tab.TabStop = selected || (operation is null && (stage == Stage.Location || (stage == Stage.Review && status is not null) ||
+            tab.TabStop = selected || (operation is null && (stage == Stage.Location || stage == Stage.Options && CanOpenOptions() ||
+                stage == Stage.Review && currentStage == Stage.Options ||
                 (stage == Stage.Play && status?.CanLaunch == true)));
         }
     }
+
+    private bool CanOpenOptions() => status is not null &&
+        status.VersionRelation is not (InstallerVersionRelation.InstallerOlder or InstallerVersionRelation.UpgradeAvailable) &&
+        (definition.Source is null || status.SourceGame is not null);
 
     private Button Button(string text, Action click, bool primary = false, bool cancel = false)
     {
@@ -270,14 +295,30 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
 
     private void FitPage()
     {
-        int width = Math.Max(180, body.ClientSize.Width - page.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 8);
+        FitPageWidth();
+        FitDiagnostics();
+        FitLongText();
+        QueueFit();
+    }
+
+    private void FitLongText()
+    {
+        if (longTextPanel is not { IsDisposed: false } panel)
+            return;
+        int occupied = page.PreferredSize.Height - panel.Height;
+        int height = Math.Max(Px(120), body.ClientSize.Height - occupied - 6);
+        if (panel.Height != height)
+            panel.Height = height;
+    }
+
+    private void FitPageWidth()
+    {
+        int viewport = Math.Max(1, body.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+        page.MaximumSize = new Size(viewport, 0);
+        int width = Math.Max(1, viewport - page.Padding.Horizontal - 8);
         title.MaximumSize = new Size(width, 0);
         summary.MaximumSize = new Size(width, 0);
-        foreach (Control element in content.Controls)
-            if (element is System.Windows.Forms.Label)
-                element.MaximumSize = new Size(width, 0);
-        FitDiagnostics();
-        QueueFit();
+        InstallerText.FitRows(content, width);
     }
 
     private void QueueFit()
@@ -289,12 +330,14 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction
         {
             if (IsDisposed)
                 return;
+            FitPageWidth();
             fitQueued = false;
-            if (WindowState != FormWindowState.Normal)
+            if (WindowState != FormWindowState.Normal || resizingWindow)
                 return;
             Rectangle area = Screen.FromControl(this).WorkingArea;
             int cap = Math.Max(MinimumSize.Height, area.Height - 32);
-            int chrome = Height - ClientSize.Height + actions.PreferredSize.Height + stages.PreferredSize.Height + diagnostics.PreferredSize.Height;
+            int chrome = Height - ClientSize.Height + actions.PreferredSize.Height + stages.PreferredSize.Height + diagnostics.PreferredSize.Height +
+                (phaseStrip.Visible ? phaseStrip.PreferredSize.Height : 0);
             int wanted = Math.Min(cap, page.PreferredSize.Height + chrome + 6);
             if (Height < wanted)
                 SetBounds(Left, Math.Clamp(Top - (wanted - Height) / 2, area.Top, Math.Max(area.Top, area.Bottom - wanted)), Width, wanted);
