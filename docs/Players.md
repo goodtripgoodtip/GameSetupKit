@@ -1,23 +1,41 @@
-# Game Setup Kit player guide
+# Using Game Setup Kit
 
-The offline Windows x64 demo is the easiest way to try setup. It includes a small example game and all of the demo’s extra files. The standard demo is for trying the local-file prompt.
+The demo includes everything needed to try setup. You need a 64-bit Windows 11 PC. The offline demo uses its own example game files and mock Steam library.
 
-1. Download the [offline demo ZIP](https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.1/GameSetupKit-Windows-Demo-Offline-v0.8.1.zip).
+1. Download the [offline demo ZIP][demo].
 2. In File Explorer, right-click the ZIP and choose **Extract All**.
-3. Open the extracted folder and double-click **GameSetupKit-Demo-Setup-Offline.exe**. It was tested on Windows 11.
-4. Follow **Continue**, review the choices and terms, then choose **Install**. Choose **Play Now** when setup finishes.
+3. Run **GameSetupKit-Demo-Setup-Offline.exe** from the extracted folder.
+4. Choose **Continue**, review the choices and terms, and choose **Install**. Save any starting options when asked, then choose **Play Now**.
 
-## Finding the original game
+## See the wizard
 
-The demo supplies its own example files. A real Steam mod needs the supported Steam release of the original game. If setup can’t find it, right-click the game in your Steam Library, choose **Manage**, then **Browse local files**. Back in setup, choose **Find game** and select that folder.
+**Customize installation** lets you pick extras and installation options.
 
-## Missing files or a paused install
+![Custom setup lists optional items, compatibility choices, and game location options.](screenshots/custom.png)
 
-- For a missing extra, use **Choose file** or **Choose folder**. When the standard demo asks for `optional-scene.txt`, select it from the **Demo files** folder beside Setup.
-- If setup pauses, choose **Retry**. Verified downloads and completed preparation can be reused.
-- To report a problem, open **Show setup details** and use **Copy details**. Review the text for personal file paths before sharing it.
-- If Windows warns about the installer, check that your download came from the [official release](https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.1). The installer is unsigned. Keep Windows protections enabled. If you’re unsure about the file, stop and report what Windows showed.
+**Show setup details** opens a live console. It shows what setup is doing and gives you a way to copy details if you need help.
+
+![The Install page shows progress bars above an expandable activity console.](screenshots/install.png)
+
+**Play Now** starts the game. When an installer supports background preparation, **Play while preparing** can appear while optional content is still being prepared.
+
+![The Play page shows Ready to play, a Play Now button, and a link to Setup options.](screenshots/play.png)
+
+## Find the original game
+
+For a real Steam mod, install the supported version of the original game through Steam first. If setup cannot find it, right-click the game in your Steam Library and choose **Manage → Browse local files**. In setup, use its game folder picker and select the folder Steam opened.
+
+## Fix a missing file or continue setup
+
+- Use **Choose file** or **Choose folder** when setup asks for an extra. In the [standard demo ZIP][standard], pick *optional-scene.txt* from **Demo files** beside the installer.
+- If setup pauses, choose **Retry**. If you closed setup, reopen it and look for **Resume unfinished setup**. Setup can reuse work that completed before it stopped.
+- If Windows warns about the installer, confirm that you downloaded it from the [official release][release]. The sample installer is unsigned. Keep Windows protections enabled. If you are unsure about the file, stop and report the message.
+- To report a problem, open **Show setup details** and choose **Copy details**. Read the copied text before sharing it and remove anything personal. Include what you were trying to do and the version you ran.
 
 ## Remove the demo
 
-Reopen Setup, select **Uninstall**, and review what will be removed. Removal starts after the final confirmation. Your demo saves and unrelated files are kept.
+Reopen Setup and select **Uninstall**, or use the uninstall shortcut if one is present. Read the removal screens. Setup starts removing files after the final confirmation and keeps your saves and unrelated files.
+
+[demo]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Windows-Demo-Offline-v0.8.2.zip
+[standard]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Windows-Demo-Standard-v0.8.2.zip
+[release]: https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.2
