@@ -8,9 +8,10 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
     InstallDownloadPolicy policy, IReadOnlyList<InstallReviewAsset>? approved, HttpClient? transport = null)
 {
     internal const int MaxAttempts = 5;
-    private readonly HashSet<string> selectedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> selectedFolders = [];
     private const int MaxRedirects = 5;
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(7);
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         Timeout = Timeout.InfiniteTimeSpan
@@ -31,19 +32,40 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
     internal static string[] LocalCandidates(string package, InstallerAsset asset) => asset.LocalFiles.Prepend(asset.FileName)
         .Select(relative => InstallFiles.Under(package, relative)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
+    internal static IEnumerable<string> NearbyCandidates(string package, string loosePackage, InstallerAsset asset)
+    {
+        foreach (string candidate in LocalCandidates(package, asset).Concat(LocalCandidates(loosePackage, asset)))
+            yield return candidate;
+        if (Directory.GetParent(loosePackage) is { } parent)
+            yield return InstallFiles.Under(parent.FullName, asset.FileName);
+    }
+
     internal InstallerPackage? EmbeddedPackage { get; init; }
     internal string? FallbackDirectory { get; init; }
+    internal InstallerLocalAsset? LocalAsset { get; init; }
 
     internal Task<string> ResolveAsync(InstallerAsset asset, CancellationToken token, bool canSkip = false) =>
-        ResolveCoreAsync(asset, token, canSkip, preferredApproved: false);
+        ResolveCoreAsync(asset, token, canSkip, routeApproved: false, allowsOfflineDownload: false);
 
-    internal Task<string> ResolvePreferredAsync(InstallerAsset asset, CancellationToken token, bool canSkip) =>
-        ResolveCoreAsync(asset, token, canSkip, preferredApproved: true);
+    internal Task<string> ResolveApprovedRouteAsync(InstallerAsset asset, CancellationToken token, bool canSkip, bool allowsOfflineDownload) =>
+        ResolveCoreAsync(asset, token, canSkip, routeApproved: true, allowsOfflineDownload: allowsOfflineDownload);
 
-    private async Task<string> ResolveCoreAsync(InstallerAsset asset, CancellationToken token, bool canSkip, bool preferredApproved)
+    internal bool UseApprovedOfflineRoute => policy == InstallDownloadPolicy.OfflineUntilApprovedRoute;
+
+    internal bool CanDownload(InstallerAsset asset, bool allowsOfflineDownload = false) => asset.Url is not null && (policy switch
+    {
+        InstallDownloadPolicy.LocalOnly => false,
+        InstallDownloadPolicy.OfflineUntilApprovedRoute => allowsOfflineDownload && IsApproved(asset, preferred: true),
+        _ => true
+    });
+
+    private async Task<string> ResolveCoreAsync(InstallerAsset asset, CancellationToken token, bool canSkip, bool routeApproved,
+        bool allowsOfflineDownload)
     {
         string cached = CachedPath(directory, asset);
         InstallFiles.CheckNoLinks(cached);
+        string partial = cached + ".part";
+        InstallFiles.CheckNoLinks(partial);
         if (File.Exists(cached))
         {
             events.Report($"Checking saved {asset.FileName}");
@@ -54,9 +76,16 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
             }
             events.Log("Download", $"Cached file did not match: {asset.FileName}", InstallerLogLevel.Warning);
         }
+        if (LocalAsset is { } supplied && supplied.AssetId.Equals(asset.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await ReadLocalAsync(supplied.File, partial, asset, token).ConfigureAwait(false);
+                return await CommitAsync(asset, partial, cached, token).ConfigureAwait(false);
+            }
+            finally { InstallFiles.TryDeleteFile(partial); }
+        }
 
-        string partial = cached + ".part";
-        InstallFiles.CheckNoLinks(partial);
         if (EmbeddedPackage?.HasAsset(asset) == true)
         {
             events.Report($"Reading bundled {asset.FileName}");
@@ -64,10 +93,9 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
             events.Log("Download", $"Verified embedded asset: {asset.FileName}");
             return cached;
         }
-        int attempted = 0;
         string? previousError = null;
-        IEnumerable<string> adjacent = FallbackDirectory is { } loose ? LocalCandidates(loose, asset) : [];
-        foreach (string candidate in LocalCandidates(package, asset).Concat(adjacent).Concat(selectedFolders.Select(folder => InstallFiles.Under(folder, asset.FileName)))
+        string loose = FallbackDirectory ?? package;
+        foreach (string candidate in NearbyCandidates(package, loose, asset).Concat(selectedFolders.SelectMany(folder => LocalCandidates(folder, asset)))
             .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
@@ -87,27 +115,28 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
             finally { InstallFiles.TryDeleteFile(partial); }
         }
 
-        bool automatic = policy != InstallDownloadPolicy.LocalOnly &&
-            (preferredApproved ? IsApproved(asset, preferred: true) : policy == InstallDownloadPolicy.ApproveReviewed && IsApproved(asset));
-        bool online = policy != InstallDownloadPolicy.LocalOnly && asset.Url is not null;
-        if (policy == InstallDownloadPolicy.ApproveReviewed && !automatic)
-            online = false;
+        bool reviewedDownload = routeApproved ? policy == InstallDownloadPolicy.AskEachTime || IsApproved(asset, preferred: true) :
+            policy == InstallDownloadPolicy.ApproveReviewed && IsApproved(asset);
+        bool online = CanDownload(asset, routeApproved && allowsOfflineDownload) &&
+            (policy != InstallDownloadPolicy.ApproveReviewed || reviewedDownload);
+        bool startBatch = online && reviewedDownload;
+        bool triedDownload = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            bool canDownload = online && attempted < MaxAttempts;
-            bool approvedAttempt = automatic && canDownload;
             DownloadDecision choice;
-            if (approvedAttempt)
+            if (startBatch)
                 choice = new DownloadDecision(DownloadChoice.Download);
             else if (interaction is not null)
             {
                 events.Report($"Waiting for your choice for {asset.FileName}");
                 events.Log("Download", $"Waiting for a verified copy of {asset.FileName}.");
-                var question = new DownloadQuestion(asset, attempted + 1, MaxAttempts, canDownload, previousError)
+                var question = new DownloadQuestion(asset, 1, MaxAttempts, online, previousError)
                 {
                     CanSkip = canSkip,
-                    CanOpenDownloadLink = online
+                    CanOpenDownloadLink = online,
+                    IsRetry = triedDownload,
+                    SuggestedDirectory = selectedFolders.FirstOrDefault() ?? SuggestedDirectory(loose)
                 };
                 choice = await interaction.ChooseDownloadAsync(question, token).ConfigureAwait(false);
             }
@@ -121,22 +150,23 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
             if (choice.Choice == DownloadChoice.Skip && canSkip)
                 throw new AssetSkippedException($"No verified copy of {asset.FileName} was selected.");
 
+            startBatch = false;
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (choice.Choice == DownloadChoice.Download && canDownload)
+                if (choice.Choice == DownloadChoice.Download && online)
                 {
-                    attempted++;
-                    events.Log("Download", $"Approved attempt {attempted} of {MaxAttempts} for {asset.FileName}{(approvedAttempt ? " (install review)" : "")}.");
-                    await DownloadAsync(asset, partial, token).ConfigureAwait(false);
+                    triedDownload = true;
+                    await DownloadWithRetriesAsync(asset, partial, token).ConfigureAwait(false);
+                    return await CommitAsync(asset, partial, cached, token).ConfigureAwait(false);
                 }
-                else if (choice.Choice is DownloadChoice.UseLocalFile or DownloadChoice.UseLocalFolder && !string.IsNullOrWhiteSpace(choice.File))
+                if (choice.Choice is DownloadChoice.UseLocalFile or DownloadChoice.UseLocalFolder && !string.IsNullOrWhiteSpace(choice.File))
                 {
                     string selected = Path.GetFullPath(choice.File);
                     if (choice.Choice == DownloadChoice.UseLocalFolder)
                     {
                         InstallFiles.CheckNoLinks(selected);
-                        selectedFolders.Add(selected);
+                        RememberFolder(selected);
                         selected = InstallFiles.Under(selected, asset.FileName);
                         if (!File.Exists(selected))
                             throw new FileNotFoundException($"That folder does not contain {asset.FileName}.");
@@ -144,25 +174,31 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
                     events.Log("Download", $"Checking a manually selected file for {asset.FileName}.");
                     await ReadLocalAsync(selected, partial, asset, token).ConfigureAwait(false);
                     string verified = await CommitAsync(asset, partial, cached, token).ConfigureAwait(false);
-                    selectedFolders.Add(Path.GetDirectoryName(selected)!);
+                    RememberFolder(Path.GetDirectoryName(selected)!);
                     return verified;
                 }
-                else
-                {
-                    throw new InvalidOperationException($"The download handler returned an unavailable choice for {asset.FileName}.");
-                }
-
-                return await CommitAsync(asset, partial, cached, token).ConfigureAwait(false);
+                throw new InvalidOperationException($"The download handler returned an unavailable choice for {asset.FileName}.");
             }
             catch (Exception error) when (CanRetry(error))
             {
                 previousError = InstallerLog.Clean(error.Message);
                 events.Log("Download", $"{asset.FileName}: {previousError}", InstallerLogLevel.Warning);
-                if (approvedAttempt && interaction is IInstallerSetupInteraction)
-                    automatic = false;
             }
             finally { InstallFiles.TryDeleteFile(partial); }
         }
+    }
+
+    private void RememberFolder(string folder)
+    {
+        selectedFolders.RemoveAll(item => item.Equals(folder, StringComparison.OrdinalIgnoreCase));
+        selectedFolders.Insert(0, folder);
+    }
+
+    private static string SuggestedDirectory(string fallback)
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string downloads = Path.Combine(profile, "Downloads");
+        return Path.IsPathFullyQualified(downloads) && Directory.Exists(downloads) ? downloads : fallback;
     }
 
     private bool IsApproved(InstallerAsset asset, bool preferred = false) => approved?.Any(item => item.RequiresSeparateApproval == preferred &&
@@ -212,6 +248,32 @@ internal sealed class AssetStore(string directory, string package, IInstallerInt
         events.Log("Download", $"Verified {asset.FileName} ({asset.Bytes:N0} bytes).");
         return cached;
     }
+
+    private async Task DownloadWithRetriesAsync(InstallerAsset asset, string partial, CancellationToken token)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            events.Report($"Downloading {asset.FileName} · attempt {attempt} of {MaxAttempts}");
+            events.Log("Download", $"Approved attempt {attempt} of {MaxAttempts} for {asset.FileName}.");
+            try
+            {
+                await DownloadAsync(asset, partial, token).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception error) when (attempt < MaxAttempts && IsTransientDownloadError(error))
+            {
+                InstallFiles.TryDeleteFile(partial);
+                events.Log("Download", $"{asset.FileName}: {InstallerLog.Clean(error.Message)}", InstallerLogLevel.Warning);
+                events.Report($"Retrying download for {asset.FileName} in {RetryDelay.TotalSeconds:0} seconds · attempt {attempt + 1} of {MaxAttempts}");
+                await Task.Delay(RetryDelay, token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsTransientDownloadError(Exception error) => error is TimeoutException or HttpIOException ||
+        error is HttpRequestException request && (request.StatusCode is null or HttpStatusCode.Forbidden or
+            HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)request.StatusCode.Value >= 500);
 
     private async Task DownloadAsync(InstallerAsset asset, string target, CancellationToken token)
     {
