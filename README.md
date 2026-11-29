@@ -50,3 +50,6 @@ By [GoodTripGoodTip](https://github.com/goodtripgoodtip), an ex game dev with 30
 [demo]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Windows-Demo-Offline-v0.8.2.zip
 [source]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Source-v0.8.2.zip
 [release]: https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.2
+
+
+If this project helped you, you can [Buy me a coffee on Patreon](https://www.patreon.com/17222283/join) for **$5/month**.
