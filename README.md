@@ -45,7 +45,7 @@ Give the agent [AGENTS.md](docs/AgentGuide.md), the matching sample recipe, and 
 
 [Latest release and checksums][release] · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/goodtripgoodtip/GameSetupKit/issues) · [MIT License](LICENSE) · [Hobby Release Terms](HOBBY-TERMS.txt)
 
-By [Good Trip Good Tip](https://github.com/goodtripgoodtip), an ex game dev with 30 years in the industry, with [OpenAI Codex](https://github.com/openai/codex) as an AI co-developer. [OpenAI](https://github.com/openai)
+By [GoodTripGoodTip](https://github.com/goodtripgoodtip), an ex game dev with 30 years in the industry, with [OpenAI Codex](https://github.com/openai/codex) as an AI co-developer. [OpenAI](https://github.com/openai)
 
 [demo]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Windows-Demo-Offline-v0.8.2.zip
 [source]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Source-v0.8.2.zip
