@@ -52,4 +52,4 @@ By [GoodTripGoodTip](https://github.com/goodtripgoodtip), an ex game dev with 30
 [release]: https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.2
 
 
-If this project helped you, you can [Buy me a coffee on Patreon](https://www.patreon.com/17222283/join) for **$5/month**.
+[Buy me a coffee on Patreon for $5](https://www.patreon.com/17222283/join).
