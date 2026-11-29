@@ -1,39 +1,52 @@
 # Game Setup Kit
 
-A guided Windows installer that game and mod makers can adapt for their projects. Try it with a small demo game included in the download.
+Give players one Windows setup app that finds their game, installs the files they choose, and gets them to **Play Now**. Use the included wizard for a standalone game, a Steam mod with its own private copy, or a launcher for a game that is already installed.
 
-**[Try the Windows demo](https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.1/GameSetupKit-Windows-Demo-Offline-v0.8.1.zip)** · [Version 0.8.1 downloads](https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.1) · [Player guide](docs/Players.md)
+**[Download the offline Windows demo][demo]** · [Build your installer](#build-your-installer) · [Give this to your coding agent](docs/AgentGuide.md) · [What's new in 0.8.2][release]
 
-![Game Setup Kit shows the recommended extras and guides the player to the next step.](docs/screenshots/easy.png)
+![The Game Setup Kit wizard shows one primary Continue button and expandable installation details.](docs/screenshots/easy.png)
 
-## Try it on Windows 11
+## Try the demo
 
-1. Download the demo ZIP. Right-click it and choose **Extract All**.
-2. Open the extracted folder and double-click **GameSetupKit-Demo-Setup-Offline.exe**.
-3. Choose **Continue**, review the choices and terms, then choose **Install**. When setup finishes, choose **Play Now**.
+1. Download the [offline demo ZIP][demo] on a 64-bit Windows 11 PC.
+2. Right-click the ZIP and choose **Extract All**. Run **GameSetupKit-Demo-Setup-Offline.exe** from the extracted folder.
+3. Choose **Continue**, review the terms, and choose **Install**. When setup is ready, choose **Play Now**.
 
-The demo works offline and comes with its own example files. For an actual mod, use the setup package from the mod maker. You’ll need your own supported copy of the original game.
+The demo includes a small example app and makes a mock Steam library. It works offline and needs no Steam account. Real mods that build on an original game require your own supported copy. [Get help with setup or removal](docs/Players.md).
 
-## See how setup works
+## What players can do
 
-**Customize installation** lets you choose what to include.
+| When a player wants to… | Setup offers… |
+| --- | --- |
+| Get straight to the game | A short path with recommended choices and one clear action per screen. |
+| Pick what gets installed | **Customize installation** for optional packs, locations, and compatibility choices. |
+| Use their own files | Automatic Steam discovery, a manual game picker, and a verified local-file picker for missing extras. |
+| Start while extras are being prepared | **Play while preparing** for supported packages. Stopped work can resume from saved progress. |
+| See what is happening | A live console with progress, recent activity, and details they can copy when asking for help. |
+| Update or remove the setup | In-place upgrades and a reviewed uninstall flow. Setup preserves saves and user files. |
 
-![Custom setup shows optional items, compatibility choices, and game location options.](docs/screenshots/custom.png)
+[See the wizard screens](docs/Players.md#see-the-wizard) · [See how NeonLoop uses the shared code](docs/NeonLoop.md)
 
-**Show setup details** opens a live activity log. You can follow progress or copy details if you need help.
+## Build your installer
 
-![The Install stage shows separate progress bars and a tall activity console above Stop setup.](docs/screenshots/install.png)
+1. Download the [matching source ZIP][source] and open **GameInstaller.slnx** in Visual Studio 2026 with the **.NET desktop development** workload and the **.NET 10 SDK**.
+2. Set **GameInstaller.Sample** as the startup project and pick **Standalone game sample** or **Private-copy mod sample**.
+3. Start with the matching recipe in [SampleRecipes.cs](samples/GameInstaller.Sample/SampleRecipes.cs). Set your product name, payloads, and launch target. For a mod, also set the original game and the build it supports.
+4. Follow the [integration guide](docs/Integration.md) for the API and the [build guide](docs/Release.md) to package and check your installer.
 
-**Play Now** starts the demo after setup. Open **Setup options** to manage or remove the demo later.
+Game Setup Kit is distributed as C# source. Reference **GameInstaller.WinForms** for the ready-made wizard or **GameInstaller.Core** for your own setup UI. Product assets and game-specific patching stay in your project.
 
-![The Play stage shows Ready to play and a Play Now button.](docs/screenshots/play.png)
+<details>
+<summary>Hand this to a coding agent</summary>
 
-## For developers
+Give the agent [AGENTS.md](docs/AgentGuide.md), the matching sample recipe, and your game or mod's Windows build instructions. Tell it what gets installed, which file starts the game, where saves belong, and whether an original game is required. The agent guide includes a copyable brief and the checks that matter for a first setup.
 
-Open `GameInstaller.slnx` in Visual Studio 2026 with the .NET desktop development workload and .NET 10 SDK. Run the **Private-copy mod sample** or **Standalone game sample** launch profile. [Microsoft prerequisites](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/get-started/create-app-visual-studio)
+</details>
 
-- [Integration guide](docs/Integration.md) covers the C# API, downloads, packaging, logging, and setup customization.
-- [NeonLoop comparison](docs/NeonLoop.md) shows how the original mod installer workflow maps to the shared API.
-- [Build and verification](docs/Release.md) covers the standard and offline builds and the local sample checks.
+[Latest release and checksums][release] · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/goodtripgoodtip/GameSetupKit/issues) · [MIT License](LICENSE) · [Hobby Release Terms](HOBBY-TERMS.txt)
 
-Built by [Good Trip Good Tip](https://github.com/goodtripgoodtip), an ex game dev with 30 years in the industry, with [OpenAI Codex](https://github.com/openai/codex) as an AI co-developer. [OpenAI](https://github.com/openai) · [MIT License](LICENSE) · [Hobby Release Terms](HOBBY-TERMS.txt)
+By [Good Trip Good Tip](https://github.com/goodtripgoodtip), an ex game dev with 30 years in the industry, with [OpenAI Codex](https://github.com/openai/codex) as an AI co-developer. [OpenAI](https://github.com/openai)
+
+[demo]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Windows-Demo-Offline-v0.8.2.zip
+[source]: https://github.com/goodtripgoodtip/GameSetupKit/releases/download/v0.8.2/GameSetupKit-Source-v0.8.2.zip
+[release]: https://github.com/goodtripgoodtip/GameSetupKit/releases/tag/v0.8.2
