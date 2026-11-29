@@ -1,6 +1,6 @@
 namespace GameInstaller.Sample;
 
-internal sealed class SamplePlatform(string root, InstallerDefinition definition, InstallerPackage? package, bool useWindows) : IInstallerPlatform
+internal sealed class SamplePlatform(string root, InstallerDefinition definition, InstallerPackage? package, bool useWindows) : IInstallerUpgradePlatform
 {
     private readonly WindowsInstallerPlatform? windows = useWindows ? new WindowsInstallerPlatform(definition, package: package) : null;
     private readonly HashSet<InstallerFirewallRule> simulatedRules = [];
@@ -9,6 +9,9 @@ internal sealed class SamplePlatform(string root, InstallerDefinition definition
 
     public Task RegisterAsync(InstallerRegistration registration, CancellationToken token) =>
         windows?.RegisterAsync(registration, token) ?? Task.CompletedTask;
+
+    public Task RegisterUpgradeAsync(InstallerRegistration registration, Func<CancellationToken, Task> publish, CancellationToken token) =>
+        windows?.RegisterUpgradeAsync(registration, publish, token) ?? publish(token);
 
     public void RemoveShortcuts(InstallerRegistration registration) => windows?.RemoveShortcuts(registration);
 

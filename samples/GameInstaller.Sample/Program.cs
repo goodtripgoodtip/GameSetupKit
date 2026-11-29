@@ -49,6 +49,7 @@ internal static class Program
             {
                 Description = isMod ? "Prepare a private copy of the mock game with optional bonus scenes."
                     : "Install and launch the bundled demo game.",
+                PreparationStageTabs = isMod ? SampleRecipes.ScenePhases : [],
                 DefaultProductDirectory = installedDirectory ?? platform.FindInstallation(definition) ?? Path.Combine(sampleRoot, "Products", definition.Id),
                 ManualFileDirectory = Path.Combine(fixtures.Root, SampleFixtures.UserFiles),
                 Icon = icon, Platform = platform, Package = package, UninstallOnOpen = uninstall,
@@ -87,30 +88,12 @@ internal static class Program
         }
     }
 
-    private static bool? ChooseConfiguration()
-    {
-        using var selection = new Form
-        {
-            Text = "Game Installer sample", StartPosition = FormStartPosition.CenterScreen, Font = new Font("Segoe UI", 10),
-            ClientSize = new Size(408, 133), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
-        };
-        var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 16, 16, 10) };
-        choices.Controls.Add(new Label
-        {
-            Text = "Choose a demo. It creates sample files in your local application data folder before opening setup.",
-            AutoSize = true, MaximumSize = new Size(368, 0), Margin = new Padding(3, 0, 3, 10)
-        });
-        choices.Controls.Add(new Button { Text = "Standalone game", Size = new Size(165, 38), DialogResult = DialogResult.Yes });
-        choices.Controls.Add(new Button { Text = "NeonLoop-style mod", Size = new Size(174, 38), DialogResult = DialogResult.No });
-        selection.Controls.Add(choices);
-        return selection.ShowDialog() switch { DialogResult.Yes => false, DialogResult.No => true, _ => null };
-    }
-
     private static Form CreateDemoGame()
     {
         string root = AppContext.BaseDirectory;
         string scene = Path.Combine(root, SampleFixtures.StockSceneFile);
-        string optional = Path.Combine(root, SampleRecipes.PreparedScene);
+        string? prepared = Environment.GetEnvironmentVariable("GAMEINSTALLER_SAMPLE_PREPARED");
+        string optional = Path.Combine(string.IsNullOrWhiteSpace(prepared) ? root : prepared, SampleRecipes.PreparedScene);
         string? saveDirectory = Environment.GetEnvironmentVariable("GAMEINSTALLER_SAMPLE_DATA");
         string? settingsPath = Environment.GetEnvironmentVariable("GAMEINSTALLER_SAMPLE_SETTINGS");
         Dictionary<string, bool> settings = File.Exists(settingsPath)
@@ -127,7 +110,20 @@ internal static class Program
         {
             if (File.Exists(bonus))
                 layout.Controls.Add(new Label { Text = File.ReadAllText(bonus).Trim(), AutoSize = true });
-            layout.Controls.Add(new Label { Text = File.Exists(optional) ? File.ReadAllText(optional).Trim() : "Optional scene unavailable.", AutoSize = true });
+            var optionalLabel = new Label { Text = "Optional scene unavailable.", AutoSize = true };
+            layout.Controls.Add(optionalLabel);
+            var refresh = new System.Windows.Forms.Timer { Interval = 750 };
+            void ReadOptional()
+            {
+                if (!File.Exists(optional))
+                    return;
+                optionalLabel.Text = File.ReadAllText(optional).Trim();
+                refresh.Stop();
+            }
+            refresh.Tick += (_, _) => ReadOptional();
+            window.Disposed += (_, _) => refresh.Dispose();
+            refresh.Start();
+            ReadOptional();
         }
         var status = new Label { AutoSize = true };
         var save = new Button { Text = "Write sample save", AutoSize = true, Enabled = !string.IsNullOrWhiteSpace(saveDirectory) };

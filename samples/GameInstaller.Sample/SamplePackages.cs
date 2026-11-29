@@ -31,7 +31,8 @@ internal static class SamplePackages
             [
                 Write("bonus-zip", SampleFixtures.ScenePackFile, SampleFixtures.ScenePack()),
                 Write("alternate-zip", SampleFixtures.AlternatePack, SampleFixtures.ScenePack(alternate: true)),
-                Write("scene", SampleFixtures.OptionalSceneFile, Encoding.UTF8.GetBytes(SampleFixtures.OptionalSceneText))
+                Write("scene", SampleFixtures.OptionalSceneFile, Encoding.UTF8.GetBytes(SampleFixtures.OptionalSceneText)),
+                Write("preferred-profile", SampleFixtures.PreferredProfile, Encoding.UTF8.GetBytes(SampleFixtures.PreferredProfileText))
             ]
         });
         string[] names = ["GameSetupKit-Demo-Setup.exe", "GameSetupKit-Demo-Setup-Offline.exe"];

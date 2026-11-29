@@ -22,7 +22,13 @@ internal sealed record SampleFixtures(string Root, string StockGame)
     internal const string PauseWork = "pause-second-step.flag";
     internal const string CrashReporter = "DemoCrashReporter.exe";
     internal const string AlternatePack = "alternate-scenes.zip";
-    private static readonly string StockPath = Path.Combine("steamapps", "common", "Mock Game");
+    internal const string SteamInstallDirectoryName = "Mock Game";
+    private static readonly string StockPath = Path.Combine("steamapps", "common", SteamInstallDirectoryName);
+    private static readonly HashSet<string> PlayerFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Executable, "GameInstaller.Sample.dll", "GameInstaller.Sample.runtimeconfig.json", "GameInstaller.Sample.deps.json",
+        "GameInstaller.Core.dll", "GameInstaller.WinForms.dll"
+    };
 
     internal static SampleFixtures Create(string? sampleRoot, InstallerPackage? package = null, bool mod = true)
     {
@@ -32,7 +38,7 @@ internal sealed record SampleFixtures(string Root, string StockGame)
             : Path.Combine(AppContext.BaseDirectory, Executable);
         string source = bundled ? app : assembly;
         using Stream input = File.OpenRead(source);
-        string fingerprint = package?.Fingerprint ?? Convert.ToHexString(SHA256.HashData(input));
+        string fingerprint = package?.InstalledLauncherFingerprint ?? Convert.ToHexString(SHA256.HashData(input));
 
         string root = sampleRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameInstallerSample");
         string parent = Path.Combine(root, "Fixtures");
@@ -60,7 +66,7 @@ internal sealed record SampleFixtures(string Root, string StockGame)
             File.WriteAllBytes(Path.Combine(stage, ScenePackFile), ScenePack());
             File.WriteAllText(Path.Combine(stage, PreferredProfile), PreferredProfileText);
             File.WriteAllText(Path.Combine(stage, "mod-settings.txt"), "The sample mod writes to the staged game copy.\n");
-            string manifest = $"\"AppState\"\n{{\n\"appid\" \"{AppId}\"\n\"installdir\" \"Mock Game\"\n\"buildid\" \"{BuildId}\"\n}}\n";
+            string manifest = $"\"AppState\"\n{{\n\"appid\" \"{AppId}\"\n\"installdir\" \"{SteamInstallDirectoryName}\"\n\"buildid\" \"{BuildId}\"\n}}\n";
             if (mod)
                 File.WriteAllText(Path.Combine(stage, "steamapps", $"appmanifest_{AppId}.acf"), manifest);
             try { Directory.Move(stage, fixtures); }
@@ -88,6 +94,24 @@ internal sealed record SampleFixtures(string Root, string StockGame)
         return stream.ToArray();
     }
 
+    internal static async Task PrepareCurrentPlayerAsync(string fixtureRoot, InstallerStepContext context, CancellationToken token)
+    {
+        string player = Path.Combine(fixtureRoot, StockPath);
+        if (string.Equals(player, context.SourceGameDirectory, StringComparison.OrdinalIgnoreCase))
+            return;
+        bool looseRuntime = File.Exists(Path.Combine(player, "hostpolicy.dll"));
+        foreach (string file in Directory.EnumerateFiles(player))
+        {
+            token.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(file);
+            if (!PlayerFiles.Contains(name) && (!looseRuntime || !Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            using FileStream input = File.OpenRead(file);
+            using FileStream output = File.Create(context.GetWorkingPath(name));
+            await input.CopyToAsync(output, token).ConfigureAwait(false);
+        }
+    }
+
     private static void SeedDemo(string app, string folder, bool bundled, InstallerPackage? package)
     {
         Directory.CreateDirectory(folder);
@@ -106,15 +130,11 @@ internal sealed record SampleFixtures(string Root, string StockGame)
         bool looseRuntime = File.Exists(Path.Combine(origin, "hostpolicy.dll"));
         if (bundled && !looseRuntime)
             return;
-        var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "GameInstaller.Sample.dll", "GameInstaller.Sample.runtimeconfig.json", "GameInstaller.Sample.deps.json",
-            "GameInstaller.Core.dll", "GameInstaller.WinForms.dll"
-        };
         foreach (string file in Directory.EnumerateFiles(origin))
         {
             string name = Path.GetFileName(file);
-            if (required.Contains(name) || (looseRuntime && Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase)))
+            if (!name.Equals(Executable, StringComparison.OrdinalIgnoreCase) &&
+                (PlayerFiles.Contains(name) || looseRuntime && Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase)))
                 File.Copy(file, Path.Combine(folder, name));
         }
     }
