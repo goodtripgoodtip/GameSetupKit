@@ -401,6 +401,16 @@ public sealed partial class WindowsInstallerPlatform : IInstallerUpgradePlatform
         shortcut.Save();
     }
 
+    internal static IEnumerable<string> InstalledFiles(InstallerRegistration registration)
+    {
+        yield return Launcher(registration.Directory);
+        yield return Path.Combine(registration.Directory, OwnerFile);
+        yield return Path.Combine(registration.Directory, UninstallShortcutName);
+        foreach (var location in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
+            if (Environment.GetFolderPath(location).Length > 0)
+                yield return ShortcutPath(registration, location);
+    }
+
     private static string ShortcutPath(InstallerRegistration registration, Environment.SpecialFolder location)
     {
         string folder = Environment.GetFolderPath(location);

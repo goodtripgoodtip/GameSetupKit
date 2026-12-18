@@ -240,6 +240,7 @@ public sealed partial class InstallerService
             string? stamp = SourceStamp(source);
             if (review is not null && (review.SourceStamp != stamp || review.Source?.BuildId != source?.BuildId))
                 throw new InvalidOperationException("The source game changed after review. Review the installation again.");
+            bool hadLock = File.Exists(Path.Combine(store.Root, "operation.lock"));
             using FileStream operation = store.OpenLock();
             EnsureNoGame();
             InstallState state = store.ReadState();
@@ -250,6 +251,7 @@ public sealed partial class InstallerService
                 throw new InvalidOperationException("The installation or unfinished setup changed after review. Open a new review.");
             if (review?.Notice is { } terms && acceptedNoticeVersion != terms.Version && !AcceptedNotice(terms))
                 throw new InvalidOperationException("The saved terms acceptance changed. Open a new review.");
+            using var changes = BeginFileChanges(events, hadLock);
             if (definition.Managed is not null)
                 store.EnsureManagedOwner();
             store.EnsureRuntime();

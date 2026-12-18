@@ -9,6 +9,7 @@ public sealed record InstallerLogEntry(DateTimeOffset Timestamp, InstallerLogLev
 
 public interface IInstallerLogger
 {
+    InstallerLog? LocalLog => this as InstallerLog;
     void Write(InstallerLogEntry entry);
 }
 
@@ -21,6 +22,9 @@ public sealed class InstallerLog : IInstallerLogger, IDisposable
 
     public InstallerLog(string directory, IProgress<InstallerLogEntry>? observer = null, IInstallerLogger? additionalSink = null)
     {
+        for (string? folder = System.IO.Path.GetFullPath(directory); folder is not null && !Directory.Exists(folder);
+            folder = System.IO.Path.GetDirectoryName(folder))
+            NewFolders.Add(folder);
         Directory.CreateDirectory(directory);
         Path = System.IO.Path.Combine(directory, $"setup-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log");
         writer = new StreamWriter(new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false))
@@ -32,6 +36,24 @@ public sealed class InstallerLog : IInstallerLogger, IDisposable
     }
 
     public string Path { get; }
+    internal List<string> NewFolders { get; } = [];
+
+    internal void WriteInventory(IEnumerable<string> lines)
+    {
+        lock (writer)
+        {
+            writer.AutoFlush = false;
+            try
+            {
+                writer.WriteLine();
+                writer.WriteLine("Installation file and folder changes");
+                writer.WriteLine("Final differences in setup locations. Local paths may contain personal information.");
+                foreach (string line in lines)
+                    writer.WriteLine(Clean(line));
+            }
+            finally { writer.AutoFlush = true; }
+        }
+    }
 
     public void Write(InstallerLogEntry entry)
     {
