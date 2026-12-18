@@ -15,6 +15,8 @@ The demo includes everything needed to try setup. You need a 64-bit Windows 11 P
 
 **Show setup details** opens a live console. It shows what setup is doing and gives you a way to copy details if you need help.
 
+In installers built from the current source, choose **Open installation file list** after setup. Scroll to the end for the files and folders created, changed or removed. The list shows final changes in setup locations. It includes full paths, which can reveal your Windows username. Use **Copy details** for a shorter report when asking for help.
+
 ![The Install page shows progress bars above an expandable activity console.](screenshots/install.png)
 
 **Play Now** starts the game. When an installer supports background preparation, **Play while preparing** can appear while optional content is still being prepared.

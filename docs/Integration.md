@@ -87,6 +87,10 @@ Setup records the accepted version, terms hash, product version, and time in a l
 
 ## Logging
 
+The current wizard adds **Open installation file list** after setup. The end of the local log lists created, modified and removed files and folders in setup-managed locations, including the active copy, setup data, caches, launcher and Windows shortcuts. The list compares file size, creation and modification times and attributes before and after setup. It skips links and reports inaccessible paths. It does not trace transient writes, registry entries or custom tools writing outside setup locations. Changes by other programs in the same folders may appear.
+
+Pass an `InstallerLog` to the service for the full local list. A forwarding `IInstallerLogger` can expose its current file log through `LocalLog`. The live console and additional sinks receive counts only. Treat the full log as private because it includes local paths.
+
 The WinForms window creates a UTF-8 text log for each install, launch, and removal attempt. **Show setup details** opens the bottom console, with **Open setup log** and **Copy details**. Logs under `Logs` include an ISO timestamp, severity, area, and message. Use `InstallerLog`, an `IInstallerLogger`, or an `IProgress<InstallerLogEntry>` sink in another host.
 
 Log output stays local. URLs are logged without query strings and child arguments and environment variables are not logged automatically. Keep credentials out of custom messages and tool output. Review logs for local paths and tool output before sharing them.
