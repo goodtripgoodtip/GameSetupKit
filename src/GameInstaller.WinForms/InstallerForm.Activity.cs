@@ -11,6 +11,8 @@ public sealed partial class InstallerForm
         AccessibleName = "Setup activity console", Margin = Padding.Empty
     };
     private readonly LinkLabel details = MakeLink("Show setup details");
+    private readonly LinkLabel installationFiles = MakeLink("Open installation file list");
+    private string? installationLog;
     private readonly Stopwatch operationTime = new();
     private readonly System.Windows.Forms.Timer activityClock = new() { Interval = 1000 };
     private readonly List<string> history = [];
@@ -45,6 +47,9 @@ public sealed partial class InstallerForm
         line.Controls.Add(copyLog, 2, 0);
         consoleHost.Controls.Add(console);
         Add(diagnostics, line);
+        installationFiles.Visible = false;
+        installationFiles.LinkClicked += (_, _) => { if (installationLog is not null) OpenPath(installationLog); };
+        Add(diagnostics, installationFiles);
         Add(diagnostics, consoleHost);
         diagnostics.Visible = false;
     }
@@ -122,7 +127,7 @@ public sealed partial class InstallerForm
         copyLog.Enabled = history.Count != 0;
     }
 
-    private async Task RunAsync<T>(Func<Task<T>> work, Action<T> complete, Action<string> failed, bool log = false)
+    private async Task RunAsync<T>(Func<Task<T>> work, Action<T> complete, Action<string> failed, bool log = false, bool installing = false)
     {
         if (operation is not null)
             return;
@@ -139,6 +144,11 @@ public sealed partial class InstallerForm
                 activityClock.Start();
                 operationLog = new InstallerLog(service.LogDirectory, additionalSink: options.LogSink);
                 latestLog = operationLog.Path;
+                if (installing)
+                {
+                    installationLog = latestLog;
+                    installationFiles.Visible = false;
+                }
                 diagnostics.Visible = true;
             }
             result = await Task.Run(work).ConfigureAwait(false);
@@ -151,6 +161,8 @@ public sealed partial class InstallerForm
         await InvokeAsync(() =>
         {
             operationLog?.Dispose();
+            if (installing)
+                installationFiles.Visible = installationLog is not null && File.Exists(installationLog);
             operationLog = null;
             activityClock.Stop();
             operationTime.Stop();
@@ -198,7 +210,7 @@ public sealed partial class InstallerForm
             }
             else
                 ShowPaused(string.Join(Environment.NewLine, value.result.SkippedComponents.Select(item => $"{item.Name}: {item.Reason}")));
-        }, error => _ = RefreshPauseAsync(error), log: true);
+        }, error => _ = RefreshPauseAsync(error), log: true, installing: true);
     }
 
     private async Task RefreshPauseAsync(string error)

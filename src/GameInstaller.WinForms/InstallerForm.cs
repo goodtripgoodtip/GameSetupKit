@@ -125,7 +125,7 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction, II
         window.ShowDialog();
     }
 
-    private InstallerService CreateService() => new(definition, packageDirectory, installParent: null, logger: new WindowLogger(WriteLog),
+    private InstallerService CreateService() => new(definition, packageDirectory, installParent: null, logger: new WindowLogger(WriteLog, () => operationLog),
         options: new InstallerServiceOptions
         {
             ProductDirectory = location, RuntimeParent = runtimeParent, Platform = options.Platform,
@@ -351,8 +351,9 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction, II
         catch (Exception error) { Add(content, Label(error.Message)); }
     }
 
-    private sealed class WindowLogger(Action<InstallerLogEntry> write) : IInstallerLogger
+    private sealed class WindowLogger(Action<InstallerLogEntry> write, Func<InstallerLog?> local) : IInstallerLogger
     {
+        public InstallerLog? LocalLog => local();
         public void Write(InstallerLogEntry entry) => write(entry);
     }
 }
