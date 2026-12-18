@@ -29,6 +29,8 @@ The demo includes a small example app and makes a mock Steam library. It works o
 
 ## Build your installer
 
+For the latest wizard, use [the source on main](https://github.com/goodtripgoodtip/GameSetupKit/archive/refs/heads/main.zip). It links the full terms above **Agree and install**. The published 0.8.2 demo and its matching source still use a separate checkbox.
+
 1. Download the [matching source ZIP][source] and open **GameInstaller.slnx** in Visual Studio 2026 with the **.NET desktop development** workload and the **.NET 10 SDK**.
 2. Set **GameInstaller.Sample** as the startup project and pick **Standalone game sample** or **Private-copy mod sample**.
 3. Start with the matching recipe in [SampleRecipes.cs](samples/GameInstaller.Sample/SampleRecipes.cs). Set your product name, payloads, and launch target. For a mod, also set the original game and the build it supports.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read the linked terms on the review screen and choose **Agree and install** in one step. Upgrades with an existing receipt for the same terms keep the regular **Upgrade** button.
+
 ## 0.8.2
 
 - Start the game while selected extras are still being prepared. Reopen setup to resume eligible unfinished work.
