@@ -32,7 +32,6 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction, II
     private bool localOnly;
     private bool allowHardware;
     private bool locationExpanded;
-    private bool agreed;
     private bool closeAfterStop;
     private bool firstRun = true;
     private bool fitQueued;
@@ -319,6 +318,8 @@ public sealed partial class InstallerForm : Form, IInstallerSetupInteraction, II
         title.MaximumSize = new Size(width, 0);
         summary.MaximumSize = new Size(width, 0);
         InstallerText.FitRows(content, width);
+        foreach (Control item in consent.Controls)
+            item.MaximumSize = new Size(width, 0);
     }
 
     private void QueueFit()

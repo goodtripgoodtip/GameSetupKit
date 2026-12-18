@@ -169,15 +169,14 @@ public sealed partial class InstallerForm
         }).ConfigureAwait(false);
     }
 
-    private async Task InstallAsync(InstallReview review)
+    private async Task InstallAsync(InstallReview review, string? acceptedNoticeVersion)
     {
-        string? accepted = agreed ? review.Notice?.Version : null;
         playedDuringPreparation = false;
         ShowActivity(review.Intent == InstallIntent.Upgrade ? $"Upgrading {definition.Name}" : $"Installing {definition.Name}");
         var progress = new ActivityProgress(this);
         await RunAsync(async () =>
         {
-            InstallResult result = await service.InstallReviewedAsync(review, this, progress, operation!.Token, accepted);
+            InstallResult result = await service.InstallReviewedAsync(review, this, progress, operation!.Token, acceptedNoticeVersion);
             return (result, await service.InspectAsync(sourceFolder, operation.Token));
         }, value =>
         {

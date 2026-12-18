@@ -63,7 +63,6 @@ public sealed partial class InstallerForm
         BeginAddingContent([]);
         pendingImportFile = file;
         localAssetDirectory = Path.GetDirectoryName(file);
-        agreed = false;
         Page(Stage.Review, "Checking the local pack", "Setup verifies the file before preparing your review.");
         Button("Stop setup", CancelOperation, cancel: true);
         await RunAsync(() => service.PreviewImportAsync(file, sourceFolder, operation!.Token), ShowReview, error =>

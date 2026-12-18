@@ -189,7 +189,6 @@ public sealed partial class InstallerForm
 
     private void ShowSelection()
     {
-        agreed = false;
         string heading = intent == InstallIntent.Upgrade ? "Customize upgrade" : intent == InstallIntent.AddComponents ? "Add optional content" :
             custom ? "Customize installation" : "Easy Install";
         Page(Stage.Options, heading, definition.Source is null ? "Choose what to install." : "Your original game is ready. Choose what to install.");
@@ -301,7 +300,6 @@ public sealed partial class InstallerForm
             await PreviewLocalContentAsync(file);
             return;
         }
-        agreed = false;
         var request = new InstallRequest(sourceFolder, definition.Components.Where(item => selection.Contains(item.Id)).Select(item => item.Id).ToArray())
         {
             Mode = custom ? SetupMode.Custom : SetupMode.Easy, Intent = intent, Shortcuts = shortcuts,
@@ -353,7 +351,7 @@ public sealed partial class InstallerForm
         {
             long bytes = review.Assets.Where(NeedsDownload).Sum(file => file.Bytes);
             Add(content, Label(review.DownloadPolicy == InstallDownloadPolicy.ApproveReviewed
-                ? $"Install approves up to {SizeText(bytes)} in downloads for the selected features."
+                ? $"Starting setup approves up to {SizeText(bytes)} in downloads for the selected features."
                 : $"Setup will ask before downloading files. The selected files total up to {SizeText(bytes)}."));
         }
         if (review.PreservesOutboundBlocks)
@@ -373,20 +371,25 @@ public sealed partial class InstallerForm
             InstallIntent.Reinstall => "Reinstall",
             _ => "Install"
         };
-        Button install = Button(action, async () => await InstallAsync(review), primary: true);
-        Button("Back", ReturnFromReview, cancel: true);
         if (review.Notice is { } notice && !review.NoticePreviouslyAccepted)
         {
-            consent.Visible = true;
-            var terms = MakeLink("Read the Hobby Release Terms");
-            terms.Text = "Read the " + notice.Title;
+            action = "Agree and " + action.ToLowerInvariant();
+            string lead = $"By choosing \"{action}\", you agree to the ";
+            var terms = MakeLink(lead + notice.Title + ".");
+            terms.LinkArea = new LinkArea(lead.Length, notice.Title.Length);
+            terms.LinkBehavior = LinkBehavior.AlwaysUnderline;
             terms.LinkClicked += (_, _) => ShowText(Stage.Review, notice.Title, notice.Text, () => ShowReview(review));
             consent.Controls.Add(terms);
-            consent.Controls.Add(Check("I agree to the terms", agreed, value => { agreed = value; install.Enabled = value; }));
-            install.Enabled = agreed;
+            consent.Visible = true;
+            Primary(action, async () => await InstallAsync(review, notice.Version));
         }
-        else if (review.Notice is { } acceptedNotice)
-            Link("Read the " + acceptedNotice.Title, () => ShowText(Stage.Review, acceptedNotice.Title, acceptedNotice.Text, () => ShowReview(review)));
+        else
+        {
+            if (review.Notice is { } acceptedNotice)
+                Link("Read the " + acceptedNotice.Title, () => ShowText(Stage.Review, acceptedNotice.Title, acceptedNotice.Text, () => ShowReview(review)));
+            Primary(action, async () => await InstallAsync(review, null));
+        }
+        Button("Back", ReturnFromReview, cancel: true);
     }
 
     private static bool NeedsDownload(InstallReviewAsset file) => file.Url is not null && !file.IsEmbedded && !file.HasCachedCandidate &&
